@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { buildCircuit, calculateFuel, calculateLaborCost, calculateSalePrice, calculateWait, classifyTrip, isMontevideo, splitRouteDistance } from '../scripts/fuel.mjs';
+import { buildCircuit, calculateDeparturePrice, calculateFuel, calculateLaborCost, calculateSalePrice, calculateTripTiming, calculateWait, classifyTrip, isMontevideo, splitRouteDistance } from '../scripts/fuel.mjs';
 
 const boundary = {
   type: 'Feature', properties: {},
@@ -75,9 +75,38 @@ test('separates driving and waiting labor before applying a 30 percent markup an
   assert.throws(() => calculateSalePrice(-1, 30, 600));
 });
 
+test('applies one date increase after the base price and rounds to UYU 5', () => {
+  assert.equal(calculateDeparturePrice(605, '2026-11-27'), 605); // Viernes común.
+  assert.equal(calculateDeparturePrice(605, '2026-11-28'), 730); // Sábado.
+  assert.equal(calculateDeparturePrice(605, '2026-11-29'), 730); // Domingo.
+  assert.equal(calculateDeparturePrice(605, '2026-12-25'), 790); // Feriado entre semana.
+  assert.equal(calculateDeparturePrice(605, '2027-05-01'), 790); // Feriado en sábado: no se acumulan porcentajes.
+  assert.equal(calculateDeparturePrice(600, '2027-07-18'), 780); // Feriado en domingo.
+  assert.equal(calculateDeparturePrice(600, '2027-01-01'), 780);
+  assert.equal(calculateDeparturePrice(600, '2027-08-25'), 780);
+  assert.equal(calculateDeparturePrice(605, '2026-11-27', true), 730); // Noche de día común.
+  assert.equal(calculateDeparturePrice(605, '2026-11-28', true), 730); // Noche y fin de semana no se acumulan.
+  assert.equal(calculateDeparturePrice(605, '2026-12-25', true), 790); // Feriado tiene prioridad.
+  assert.throws(() => calculateDeparturePrice(600, '2026-02-30'), /fecha de salida/);
+  assert.throws(() => calculateDeparturePrice(600, '28/11/2026'), /fecha de salida/);
+});
+
+test('detects night travel on either leg and keeps round trips within one day', () => {
+  assert.deepEqual(calculateTripTiming('06:00', 3600), { nightTrip: false });
+  assert.deepEqual(calculateTripTiming('05:30', 3600), { nightTrip: true });
+  assert.deepEqual(calculateTripTiming('21:30', 3600), { nightTrip: true });
+  assert.deepEqual(calculateTripTiming('20:00', 1800, 60, 1800), { nightTrip: false });
+  assert.deepEqual(calculateTripTiming('20:00', 3600, 60, 1800), { nightTrip: true });
+  assert.deepEqual(calculateTripTiming('22:00', 1800), { nightTrip: true });
+  assert.throws(() => calculateTripTiming('22:00', 1800, 60, 1800), { code: 'ROUND_TRIP_NEXT_DAY' });
+  assert.throws(() => calculateTripTiming('21:00', 1800, 120, 1800), /mismo día/);
+  assert.throws(() => calculateTripTiming('21:15', 1800), /horario/);
+});
+
 test('validates the entire waiting time used as labor', () => {
   assert.deepEqual(calculateWait(0), { requestedMinutes: 0 });
   assert.deepEqual(calculateWait(90), { requestedMinutes: 90 });
+  assert.throws(() => calculateWait(15), /30 minutos/);
   assert.throws(() => calculateWait(-1));
   assert.throws(() => calculateWait(1.5));
 });

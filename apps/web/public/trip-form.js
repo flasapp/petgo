@@ -52,9 +52,9 @@ if (tripDialog) {
     position: 'above',
     closeOnSelect: false,
     monthSelectorType: 'static',
-    minuteIncrement: 1,
-    minDate: currentMinute(),
-    onOpen: (_selectedDates, _dateString, instance) => instance.set('minDate', currentMinute()),
+    minuteIncrement: 30,
+    minDate: nextHalfHour(),
+    onOpen: (_selectedDates, _dateString, instance) => instance.set('minDate', nextHalfHour()),
     onChange: (selectedDates) => {
       if (selectedDates.length) showInputError(departure, false);
     },
@@ -66,6 +66,7 @@ if (tripDialog) {
   let estimateController = null;
   let activeLoader = null;
   const cancelPlaceSearches = [];
+  const trackQuote = (name) => window.petwayAnalytics?.track(name);
 
   function needsHumanCheck() {
     return checkIsHuman && Date.now() >= humanVerifiedUntil;
@@ -210,9 +211,9 @@ if (tripDialog) {
     activeLoader = null;
   }
 
-  function setQuoteActionsPending(pending) {
-    copyButton.hidden = pending || !enableMessage;
-    whatsappLink.hidden = pending || Boolean(fuelResult.querySelector('[data-trip-whatsapp-primary]'));
+  function setQuoteActionsPending(pending, blocked = false) {
+    copyButton.hidden = pending || blocked || !enableMessage;
+    whatsappLink.hidden = pending || blocked || Boolean(fuelResult.querySelector('[data-trip-whatsapp-primary]'));
   }
 
   function setResultHeading(showingResult) {
@@ -328,7 +329,11 @@ if (tripDialog) {
       const event = JSON.parse(line);
       if (event.type === 'progress') update(event);
       else if (event.type === 'result') result = event.result;
-      else if (event.type === 'error') throw new Error(event.error || 'No se pudo calcular la ruta.');
+      else if (event.type === 'error') {
+        const error = new Error(event.error || 'No se pudo calcular la ruta.');
+        error.code = event.code;
+        throw error;
+      }
     };
     while (true) {
       const { value, done } = await reader.read();
@@ -452,9 +457,11 @@ if (tripDialog) {
     return text[0].toUpperCase() + text.slice(1);
   }
 
-  function currentMinute() {
+  function nextHalfHour() {
     const date = new Date();
     date.setSeconds(0, 0);
+    date.setMinutes(date.getMinutes() + (30 - date.getMinutes() % 30) % 30);
+    if (date.getTime() < Date.now()) date.setMinutes(date.getMinutes() + 30);
     return date;
   }
 
@@ -470,7 +477,7 @@ if (tripDialog) {
     cancelPlaceSearches.forEach((cancel) => cancel());
     form.reset();
     departurePicker.clear();
-    departurePicker.set('minDate', currentMinute());
+    departurePicker.set('minDate', nextHalfHour());
     departurePicker.close();
     roundTripError.hidden = true;
     roundTripChoices.forEach((choice) => choice.removeAttribute('aria-invalid'));
@@ -548,6 +555,7 @@ if (tripDialog) {
       opener = button;
       resetForm();
       tripDialog.showModal();
+      trackQuote('quote_open');
       renderHumanCheck();
       const reducedMotion = prefersReducedDialogMotion();
       const keyframes = reducedMotion
@@ -578,6 +586,13 @@ if (tripDialog) {
     stopEstimate();
     cancelPlaceSearches.forEach((cancel) => cancel());
     opener?.focus();
+  });
+
+  tripDialog.addEventListener('click', (event) => {
+    const link = event.target.closest?.('[data-trip-whatsapp], [data-trip-whatsapp-primary]');
+    if (link && result.contains(link) && !link.hidden && link.getAttribute('href')?.startsWith('https://wa.me/')) {
+      trackQuote('quote_whatsapp_click');
+    }
   });
 
   roundTripChoices.forEach((choice) => {
@@ -614,7 +629,7 @@ if (tripDialog) {
       if (invalid && !firstInvalid) firstInvalid = input;
     }
     const selectedDeparture = departurePicker.selectedDates[0];
-    const invalidDeparture = !selectedDeparture || selectedDeparture < currentMinute();
+    const invalidDeparture = !selectedDeparture || selectedDeparture < nextHalfHour() || selectedDeparture.getMinutes() % 30 !== 0;
     showInputError(departure, invalidDeparture);
     if (invalidDeparture && !firstInvalid) firstInvalid = departure;
     roundTripError.hidden = Boolean(roundTrip);
@@ -624,9 +639,14 @@ if (tripDialog) {
     }
     const extraWaitMinutes = Number(waitInput.value);
     const waitMinutes = includedWaitMinutes + extraWaitMinutes;
-    const invalidWait = roundTrip?.value === 'yes' && (waitInput.value.trim() === '' || !Number.isSafeInteger(extraWaitMinutes) || extraWaitMinutes < 0 || waitMinutes > Number.MAX_SAFE_INTEGER / 60);
-    showInputError(waitInput, invalidWait);
-    if (invalidWait && !firstInvalid) firstInvalid = waitInput;
+    const invalidWait = roundTrip?.value === 'yes' && (waitInput.value.trim() === '' || !Number.isSafeInteger(extraWaitMinutes) || extraWaitMinutes < 0 || extraWaitMinutes % 30 !== 0 || waitMinutes > Number.MAX_SAFE_INTEGER / 60);
+    const obviousNextDay = roundTrip?.value === 'yes' && selectedDeparture && !invalidWait
+      && selectedDeparture.getHours() * 60 + selectedDeparture.getMinutes() + waitMinutes >= 24 * 60;
+    form.querySelector('#trip-wait-error').textContent = obviousNextDay
+      ? 'La ida y la vuelta deben terminar el mismo día. Elegí una salida más temprana o reducí la espera.'
+      : 'Indicá los minutos extra de a 30, desde 0.';
+    showInputError(waitInput, invalidWait || obviousNextDay);
+    if ((invalidWait || obviousNextDay) && !firstInvalid) firstInvalid = waitInput;
     const invalidReturn = roundTrip?.value === 'yes' && returnOther.checked && !returnInput.value.trim();
     showInputError(returnInput, invalidReturn);
     if (invalidReturn && !firstInvalid) firstInvalid = returnInput;
@@ -634,6 +654,7 @@ if (tripDialog) {
       firstInvalid.focus();
       return;
     }
+    trackQuote('quote_submit');
 
     const messageLines = [
       'Hola, hice esta cotización en la web. Quisiera coordinar el traslado.',
@@ -674,11 +695,13 @@ if (tripDialog) {
     if (needsHumanCheck()) {
       resultTitle.textContent = 'Consultá tu viaje';
       fuelResult.textContent = 'Verificá que sos una persona para calcular el precio. Podés consultar el viaje por WhatsApp igualmente.';
+      trackQuote('quote_without_price');
       return;
     }
     if (!origin.dataset.placeId || !destination.dataset.placeId || (roundTrip.value === 'yes' && returnOther.checked && !returnInput.dataset.placeId)) {
       resultTitle.textContent = 'Consultá tu viaje';
       fuelResult.textContent = 'Para calcular el precio, elegí cada dirección de las sugerencias. Podés consultar el viaje por WhatsApp igualmente.';
+      trackQuote('quote_without_price');
       return;
     }
     stopEstimate();
@@ -687,6 +710,7 @@ if (tripDialog) {
     estimateController = controller;
     activeLoader = showLoader();
     const loader = activeLoader;
+    let blockedCrossDay = false;
     try {
       const response = await fetch('/api/fuel-estimate-stream', {
         method: 'POST',
@@ -695,6 +719,8 @@ if (tripDialog) {
         body: JSON.stringify({
           originId: origin.dataset.placeId,
           destinationId: destination.dataset.placeId,
+          departureDate: flatpickr.formatDate(selectedDeparture, 'Y-m-d'),
+          departureTime: flatpickr.formatDate(selectedDeparture, 'H:i'),
           roundTrip: roundTrip.value === 'yes',
           waitMinutes: roundTrip.value === 'yes' ? waitMinutes : undefined,
           returnId: roundTrip.value === 'yes' && returnOther.checked ? returnInput.dataset.placeId : undefined,
@@ -706,19 +732,24 @@ if (tripDialog) {
         showFuel(estimate, selectedDeparture);
         updateSummary(estimate.sale?.priceUYU);
         resultTitle.textContent = 'Precio y recorrido';
+        trackQuote(Number.isFinite(estimate.sale?.priceUYU) ? 'quote_price_shown' : 'quote_without_price');
       }
     } catch (error) {
       if (!controller.signal.aborted) {
-        resultTitle.textContent = 'No pudimos calcular el precio';
+        blockedCrossDay = error.code === 'ROUND_TRIP_NEXT_DAY';
+        resultTitle.textContent = blockedCrossDay ? 'La vuelta cae al día siguiente' : 'No pudimos calcular el precio';
         const verificationProblem = checkIsHuman && /verific|límite de consultas/i.test(error.message);
         if (verificationProblem) requireHumanCheck(error.message);
-        fuelResult.textContent = verificationProblem
-          ? `${error.message} Elegí «Editar cotización» para verificarte de nuevo, o consultá por WhatsApp.`
-          : `${error.message} Podés consultar el viaje por WhatsApp igualmente.`;
+        fuelResult.textContent = blockedCrossDay
+          ? error.message
+          : verificationProblem
+            ? `${error.message} Elegí «Editar cotización» para verificarte de nuevo, o consultá por WhatsApp.`
+            : `${error.message} Podés consultar el viaje por WhatsApp igualmente.`;
+        if (!blockedCrossDay) trackQuote('quote_without_price');
       }
     } finally {
       if (estimateController === controller) {
-        setQuoteActionsPending(false);
+        setQuoteActionsPending(false, blockedCrossDay);
         stopEstimate();
       }
     }

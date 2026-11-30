@@ -32,9 +32,46 @@ export function calculateSalePrice(pricingBaseUYU, markupPercent, minimumUYU) {
   };
 }
 
+export function calculateDeparturePrice(priceUYU, departureDate, nightTrip = false) {
+  if (!Number.isFinite(priceUYU) || priceUYU < 0 || typeof departureDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(departureDate)) {
+    throw new Error('La fecha de salida no es válida.');
+  }
+  const [year, month, day] = departureDate.split('-').map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) {
+    throw new Error('La fecha de salida no es válida.');
+  }
+  const holiday = ['01-01', '05-01', '07-18', '08-25', '12-25'].includes(departureDate.slice(5));
+  const weekend = date.getUTCDay() === 0 || date.getUTCDay() === 6;
+  const percent = holiday ? 30 : weekend || nightTrip ? 20 : 0;
+  return Math.ceil(priceUYU * (1 + percent / 100) / 5) * 5;
+}
+
+export function calculateTripTiming(departureTime, outboundSeconds, waitMinutes = 0, returnSeconds) {
+  if (typeof departureTime !== 'string' || !/^(?:[01]\d|2[0-3]):(?:00|30)$/.test(departureTime)
+    || !Number.isFinite(outboundSeconds) || outboundSeconds < 0
+    || !Number.isSafeInteger(waitMinutes) || waitMinutes < 0
+    || (returnSeconds !== undefined && (!Number.isFinite(returnSeconds) || returnSeconds < 0))) {
+    throw new Error('El horario del viaje no es válido.');
+  }
+  const [hours, minutes] = departureTime.split(':').map(Number);
+  const outboundStart = (hours * 60 + minutes) * 60;
+  const outboundEnd = outboundStart + outboundSeconds;
+  const overlapsNight = (start, end) => start < 6 * 3600 || start >= 22 * 3600 || end > 22 * 3600;
+  if (returnSeconds === undefined) return { nightTrip: overlapsNight(outboundStart, outboundEnd) };
+  const returnStart = outboundEnd + waitMinutes * 60;
+  const returnEnd = returnStart + returnSeconds;
+  if (returnEnd >= 24 * 3600) {
+    const error = new Error('La ida y la vuelta deben realizarse el mismo día. Elegí una salida más temprana o reducí la espera.');
+    error.code = 'ROUND_TRIP_NEXT_DAY';
+    throw error;
+  }
+  return { nightTrip: overlapsNight(outboundStart, outboundEnd) || overlapsNight(returnStart, returnEnd) };
+}
+
 export function calculateWait(waitMinutes) {
-  if (!Number.isSafeInteger(waitMinutes) || waitMinutes < 0 || waitMinutes > Number.MAX_SAFE_INTEGER / 60) {
-    throw new Error('Indicá la espera en minutos enteros, desde 0.');
+  if (!Number.isSafeInteger(waitMinutes) || waitMinutes < 0 || waitMinutes % 30 !== 0 || waitMinutes > Number.MAX_SAFE_INTEGER / 60) {
+    throw new Error('Indicá la espera en intervalos de 30 minutos, desde 0.');
   }
   return { requestedMinutes: waitMinutes };
 }

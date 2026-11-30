@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readConfig } from './config.mjs';
-import { buildCircuit, calculateFuel, calculateLaborCost, calculateSalePrice, calculateWait, classifyTrip, isMontevideo, splitRouteDistance } from './fuel.mjs';
+import { buildCircuit, calculateDeparturePrice, calculateFuel, calculateLaborCost, calculateSalePrice, calculateTripTiming, calculateWait, classifyTrip, isMontevideo, splitRouteDistance } from './fuel.mjs';
 import { getPlace, getRoute, suggestPlaces } from './google.mjs';
 import { createHumanGate, verifyTurnstile } from './human-gate.mjs';
 import { createQuotaStore, quotaFilename } from './quota.mjs';
@@ -54,8 +54,11 @@ async function place(id, label) {
 }
 
 async function estimateTrip(input, onProgress = () => {}) {
+  // Validar antes de consumir solicitudes de Google.
+  calculateDeparturePrice(0, input.departureDate);
   const roundTrip = input.roundTrip === true;
   const wait = calculateWait(roundTrip ? input.waitMinutes : 0);
+  calculateTripTiming(input.departureTime, 0, wait.requestedMinutes, roundTrip ? 0 : undefined);
   const hasOtherReturn = roundTrip && input.returnId && input.returnId !== input.originId;
   const legCount = roundTrip ? 4 : 3;
   const needsBase = !baseCoordinates;
@@ -102,6 +105,7 @@ async function estimateTrip(input, onProgress = () => {}) {
   }
   const fuel = calculateFuel(legs, config.fuel);
   const durationSeconds = legs.reduce((sum, leg) => sum + leg.durationSeconds, 0);
+  const timing = calculateTripTiming(input.departureTime, legs[1].durationSeconds, wait.requestedMinutes, roundTrip ? legs[2].durationSeconds : undefined);
   const labor = calculateLaborCost(durationSeconds, wait.requestedMinutes, config.laborUYUPerHour);
   const cost = {
     fuelUYU: fuel.costUYU,
@@ -109,6 +113,9 @@ async function estimateTrip(input, onProgress = () => {}) {
     waitingUYU: labor.waitingUYU,
     totalUYU: fuel.costUYU + labor.totalUYU,
   };
+  const sale = zone === 'Montevideo'
+    ? { priceUYU: calculateDeparturePrice(calculateSalePrice(cost.totalUYU, config.montevideoMarkupPercent, config.minimumSaleUYU).priceUYU, input.departureDate, timing.nightTrip) }
+    : null;
   let mapUrl;
   if (config.enableMap) {
     mapUrl = new URL('https://www.google.com/maps/embed/v1/directions');
@@ -132,7 +139,7 @@ async function estimateTrip(input, onProgress = () => {}) {
     drivingAndWaitSeconds: durationSeconds + wait.requestedMinutes * 60,
     laborRateUYUPerHour: config.laborUYUPerHour,
     cost,
-    sale: zone === 'Montevideo' ? calculateSalePrice(cost.totalUYU, config.montevideoMarkupPercent, config.minimumSaleUYU) : null,
+    sale,
     tollsPending: zone === 'Interior',
   };
 }
@@ -187,14 +194,14 @@ createServer(async (request, response) => {
           const result = await estimateTrip(input, send);
           send({ type: 'result', percent: 100, result });
         } catch (error) {
-          send({ type: 'error', error: error.message || 'No se pudo calcular la ruta.' });
+          send({ type: 'error', error: error.message || 'No se pudo calcular la ruta.', code: error.code });
         }
         response.end();
         return;
       }
       return json(response, 405, { error: 'Operación no admitida.' });
     } catch (error) {
-      return json(response, error.statusCode || 422, { error: error.message || 'No se pudo calcular la ruta.' });
+      return json(response, error.statusCode || 422, { error: error.message || 'No se pudo calcular la ruta.', code: error.code });
     }
   }
 
@@ -223,6 +230,7 @@ createServer(async (request, response) => {
         .replace('__ENABLE_MAP__', String(config.enableMap))
         .replace('__ENABLE_MESSAGE__', String(config.enableMessage))
         .replace('__TURNSTILE_SITE_KEY__', config.turnstileSiteKey || '')
+        .replace('__GA4_MEASUREMENT_ID__', config.ga4MeasurementId || '')
       : await readFile(file);
     response.writeHead(200, {
       'Content-Type': mimeTypes[extname(file)] || 'application/octet-stream',

@@ -6,7 +6,9 @@ Estado: **Precio de Montevideo implementado; interior en consulta manual**.
 
 La maqueta local obtiene kilómetros y duración estimada por carretera de Google Maps para el circuito completo desde la base y de regreso a ella. Separa kilómetros dentro y fuera del departamento de Montevideo con el límite oficial y calcula litros/costo según [Costos](costos.md). Para un viaje dentro de Montevideo, suma ese costo a la mano de obra de UYU 400/h sobre toda la conducción y toda la espera prevista, aplica 30 % al costo total y después el mínimo de UYU 600, según [Precios](precios.md). En ida y vuelta, la cotización incluye 60 minutos de espera y el formulario pide solo los minutos adicionales; el cálculo usa la suma de ambos. Usa una ruta sin tráfico en tiempo real; la espera y la carga y descarga no forman parte de la duración que devuelve Google. Los viajes al interior conservan el desglose de costos pero requieren cotización manual hasta definir porcentaje y peajes. Si falla una dirección, la ruta o el cupo de Google, se conserva la consulta manual por WhatsApp. El desglose se muestra solo en la maqueta local y **no se incluye en el mensaje al cliente**.
 
-El precio de Montevideo se muestra en el modal para revisión y se confirma junto con la disponibilidad por WhatsApp.
+El precio de Montevideo se ajusta según [Precios](precios.md): 20 % en sábado, domingo o cuando la ida o la vuelta transcurre entre las 22:00 y las 06:00; 30 % en los cinco feriados fijos definidos allí. Se aplica un solo porcentaje, con prioridad del feriado. Se muestra el importe final de la fecha en el modal y se confirma junto con la disponibilidad por WhatsApp.
+
+La hora de salida y los minutos adicionales de espera se eligen en intervalos de 30 minutos. Para ida y vuelta, el servidor estima el inicio y el fin del regreso sumando la duración del tramo de ida y la espera a la hora de salida. Si el regreso termina al día siguiente, rechaza la cotización y pide corregir la hora o la espera. El formulario avisa de inmediato si la espera por sí sola ya excede el día.
 
 ## Entradas
 
@@ -19,7 +21,7 @@ Origen, destino, fecha y hora, tipo de servicio, ida o ida y vuelta, cantidad y 
 3. Calcular un subtotal con tarifa de salida, distancia, tiempo, espera y extras aprobados.
 4. Aplicar el mínimo del servicio, redondeo y reglas de descuentos o recargos.
 5. Verificar que el precio cubra costos, comisiones, obligaciones aplicables y margen objetivo. Si no, revisar tarifas o condiciones.
-6. Mostrar desglose, precio final, vigencia de la cotización y condiciones de cambio.
+6. Mostrar el precio final, la vigencia de la cotización y las condiciones de cambio.
 
 Fórmula de Montevideo:
 

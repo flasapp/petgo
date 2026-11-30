@@ -77,3 +77,11 @@ Registro de decisiones sobre recorrido, formularios, navegación, accesibilidad,
 - Estado: aplicado en la sección de cuidado y en la respuesta de preguntas frecuentes.
 - Decisión: explicar que los perros viajan en caniles cerrados dentro de la cúpula, con ventilación; cada gato viaja en un transportín sujeto con cinturón de seguridad en el asiento trasero de la camioneta. El dueño debe proporcionar el transportín.
 - Fuente: indicaciones del emprendedor del 2026-11-16.
+
+## 2026-11-26 · Intervalos de media hora e ida y vuelta en el mismo día
+
+- Estado: aprobado por el emprendedor e implementado en el cotizador.
+- Decisión: elegir la hora de salida y los minutos adicionales de espera en intervalos de 30 minutos. En un viaje de ida y vuelta, el regreso debe terminar el mismo día de la salida.
+- Motivo y evidencia: pedido explícito del emprendedor en la conversación del 2026-11-26.
+- Presentación: el formulario explica ambas restricciones. Si la espera por sí sola lleva el regreso al día siguiente, avisa antes de calcular. Si la duración estimada de los trayectos produce ese resultado, muestra un aviso y ofrece editar la cotización, sin habilitar el envío de esa cotización por WhatsApp.
+- Consecuencias y documentos afectados: [Contenido de la web](contenido-web.md), [Algoritmo de cotización](../03-finanzas/algoritmo-de-cotizacion.md) y [cotizador web](../../apps/web/README.md). El formulario tiene una sola fecha de salida; calcula el horario de vuelta con la duración estimada de la ida y la espera, y comprueba también que el tramo de vuelta termine antes de medianoche.

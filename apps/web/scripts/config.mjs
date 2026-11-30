@@ -33,6 +33,10 @@ export function readConfig(env) {
   const basePlaceId = requiredText(env, 'BASE_PLACE_ID');
   if (basePlaceId.length > 300) throw new Error('BASE_PLACE_ID es demasiado largo.');
   const humanCheckEnabled = checkIsHuman(env);
+  const ga4MeasurementId = env.GA4_MEASUREMENT_ID?.trim() || undefined;
+  if (ga4MeasurementId && !/^G-[A-Z0-9]+$/.test(ga4MeasurementId)) {
+    throw new Error('GA4_MEASUREMENT_ID debe tener el formato G- seguido de letras mayúsculas o números.');
+  }
 
   return Object.freeze({
     port,
@@ -40,6 +44,7 @@ export function readConfig(env) {
     enableMap: env.ENABLE_MAP?.trim() === 'true',
     enableMessage: env.ENABLE_MESSAGE?.trim() === 'true',
     humanCheckEnabled,
+    ga4MeasurementId,
     turnstileSiteKey: humanCheckEnabled ? publicKey(env, 'TURNSTILE_SITE_KEY') : undefined,
     turnstileSecretKey: humanCheckEnabled ? env.TURNSTILE_SECRET_KEY?.trim() || undefined : undefined,
     basePlaceId,

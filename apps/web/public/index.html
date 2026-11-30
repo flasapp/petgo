@@ -48,14 +48,15 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Nunito+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
     <link rel="stylesheet" href="vendor/flatpickr/flatpickr.min.css" />
-    <link rel="stylesheet" href="styles.css?v=20261123b" />
+    <link rel="stylesheet" href="styles.css?v=20261124a" />
     <script src="script.js" defer></script>
+    <script src="analytics.js?v=20261124a" defer></script>
     <script src="vendor/flatpickr/flatpickr.min.js" defer></script>
     <script src="vendor/flatpickr/es.js" defer></script>
-    <script src="trip-form.js?v=20261123b" defer></script>
+    <script src="trip-form.js?v=20261126b" defer></script>
     <script src="route-animation.js" defer></script>
   </head>
-  <body data-whatsapp-number="__WHATSAPP_NUMBER__" data-check-is-human="__CHECK_IS_HUMAN__" data-enable-map="__ENABLE_MAP__" data-enable-message="__ENABLE_MESSAGE__" data-turnstile-site-key="__TURNSTILE_SITE_KEY__">
+  <body data-whatsapp-number="__WHATSAPP_NUMBER__" data-check-is-human="__CHECK_IS_HUMAN__" data-enable-map="__ENABLE_MAP__" data-enable-message="__ENABLE_MESSAGE__" data-turnstile-site-key="__TURNSTILE_SITE_KEY__" data-ga4-measurement-id="__GA4_MEASUREMENT_ID__">
     <a class="skip-link" href="#contenido">Ir al contenido</a>
     <header class="site-header" id="inicio">
       <div class="header-inner wrap">
@@ -226,13 +227,24 @@
 
     <footer class="footer wrap">
       <p><img class="footer-logo" src="assets/petway-horizontal.png" alt="PetWay" width="720" height="186" /><br />Traslados de mascotas · Montevideo, Uruguay</p>
-      <nav aria-label="Enlaces del pie"><a href="#inicio">Inicio</a><a href="#viajes">Viajes</a><a href="#preguntas">Preguntas</a></nav>
+      <nav aria-label="Enlaces del pie"><a href="#inicio">Inicio</a><a href="#viajes">Viajes</a><a href="#preguntas">Preguntas</a><a href="privacidad.html">Privacidad y analítica</a><button type="button" data-analytics-preferences aria-controls="analytics-consent" aria-expanded="false" hidden>Preferencias de analítica</button></nav>
       <div class="footer-socials" role="group" aria-label="Canales de contacto">
         <a class="footer-social-icon" href="https://www.instagram.com/petway.uy/" target="_blank" rel="noopener noreferrer" aria-label="Instagram de PetWay (@petway.uy)" title="@petway.uy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.5" cy="6.5" r="1" fill="currentColor" stroke="none"/></svg></a>
         <button class="footer-social-icon" type="button" data-whatsapp aria-label="Escribir a PetWay por WhatsApp" title="WhatsApp"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.3 11.7a8.3 8.3 0 0 1-12.2 7.3L3 20l1-5a8.3 8.3 0 1 1 16.3-3.3Z"/><path d="M8.5 8.4c.2-.4.5-.4.8-.4h.5l1 2.1-.6.8c.7 1.2 1.8 2.2 3 2.8l.8-.7 2.1 1c0 .6-.4 1.4-1.1 1.7-1.1.5-2.3 0-3.7-.8a10.5 10.5 0 0 1-3.5-3.4c-.9-1.4-1.1-2.6-.3-3.1Z"/></svg></button>
         <a class="footer-social-icon" href="mailto:petwayuy@gmail.com" aria-label="Enviar correo a PetWay (petwayuy@gmail.com)" title="petwayuy@gmail.com"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="5" width="19" height="14" rx="2"/><path d="m3.5 6.5 8.5 6.5 8.5-6.5"/></svg></a>
       </div>
     </footer>
+
+    <aside class="analytics-consent" id="analytics-consent" aria-labelledby="analytics-consent-title" hidden>
+      <div class="analytics-consent-copy">
+        <h2 id="analytics-consent-title" tabindex="-1">Analítica de PetWay</h2>
+        <p>Usamos Google Analytics para saber cuántas personas visitan la web y utilizan el cotizador. Se activa solo si aceptás. Podés cambiar tu elección cuando quieras en el pie de página. <a href="privacidad.html">Más información sobre privacidad</a>.</p>
+      </div>
+      <div class="analytics-consent-actions">
+        <button class="button analytics-consent-reject" type="button" data-analytics-reject>Rechazar</button>
+        <button class="button" type="button" data-analytics-accept>Aceptar analítica</button>
+      </div>
+    </aside>
 
     <dialog class="trip-dialog" id="trip-dialog" aria-labelledby="trip-dialog-title">
       <div class="trip-dialog-head">
@@ -276,8 +288,8 @@
           <div class="trip-field trip-date-field">
             <label for="trip-departure">¿Cuándo saldrían?</label>
             <input id="trip-departure" name="departure" type="text" placeholder="Elegí fecha y hora" autocomplete="off" aria-describedby="trip-departure-help trip-departure-error" required />
-            <small id="trip-departure-help">Elegí la fecha y ajustá la hora aproximada de salida.</small>
-            <small class="trip-error" id="trip-departure-error" hidden>Elegí una fecha y hora de salida futuras.</small>
+            <small id="trip-departure-help">Elegí la fecha y la hora aproximada en intervalos de 30 minutos.</small>
+            <small class="trip-error" id="trip-departure-error" hidden>Elegí una fecha y hora de salida futuras, con minutos 00 o 30.</small>
           </div>
           <div class="trip-field trip-roundtrip-field">
             <fieldset aria-describedby="trip-roundtrip-error">
@@ -291,9 +303,9 @@
           </div>
           <div class="trip-field" data-wait-field hidden>
             <label for="trip-wait">¿Cuántos minutos más de espera?</label>
-            <input id="trip-wait" name="wait" type="number" min="0" step="1" inputmode="numeric" value="0" aria-describedby="trip-wait-help trip-wait-error" />
-            <small id="trip-wait-help">60 minutos están incluidos. Si necesitás más, indicá cuántos minutos extra.</small>
-            <small class="trip-error" id="trip-wait-error" hidden>Indicá los minutos extra en números enteros, desde 0.</small>
+            <input id="trip-wait" name="wait" type="number" min="0" step="30" inputmode="numeric" value="0" aria-describedby="trip-wait-help trip-wait-error" />
+            <small id="trip-wait-help">60 minutos están incluidos. Si necesitás más, agregá tiempo de a 30 minutos. La ida y la vuelta deben terminar el mismo día.</small>
+            <small class="trip-error" id="trip-wait-error" hidden>Indicá los minutos extra de a 30, desde 0.</small>
           </div>
           <div class="trip-field" data-return-choice hidden>
             <label class="trip-check"><input id="trip-return-other" type="checkbox" /> La vuelta termina en otra dirección</label>
