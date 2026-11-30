@@ -234,7 +234,7 @@ createServer(async (request, response) => {
       : await readFile(file);
     response.writeHead(200, {
       'Content-Type': mimeTypes[extname(file)] || 'application/octet-stream',
-      'Cache-Control': file === resolve(root, 'index.html') ? 'no-store'
+      'Cache-Control': file === resolve(root, 'index.html') || file === resolve(root, 'styles.css') ? 'no-store'
         : /-[a-f0-9]{8}\.webp$/.test(file) ? 'public, max-age=31536000, immutable'
           : 'public, max-age=3600',
     });
