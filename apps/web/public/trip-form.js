@@ -49,7 +49,6 @@ if (tripDialog) {
     time_24hr: true,
     disableMobile: true,
     static: true,
-    position: 'above',
     closeOnSelect: false,
     monthSelectorType: 'static',
     minuteIncrement: 30,
