@@ -1,0 +1,10 @@
+.p-breadcrumb{
+	background: transparent !important;
+}
+.layout-menu a{
+	cursor: pointer;
+}
+.wide-tooltip .p-tooltip-text {
+	white-space: pre-line;
+	max-width: 260px;
+}
