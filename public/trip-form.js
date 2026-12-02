@@ -1,0 +1,726 @@
+const tripDialog = document.querySelector('#trip-dialog');
+
+if (tripDialog) {
+  const dialogTitle = tripDialog.querySelector('#trip-dialog-title');
+  const dialogIntro = tripDialog.querySelector('.trip-dialog-head small');
+  const form = tripDialog.querySelector('#trip-form');
+  const origin = form.querySelector('#trip-origin');
+  const destination = form.querySelector('#trip-destination');
+  const departure = form.querySelector('#trip-departure');
+  const roundTripChoices = [...form.querySelectorAll('input[name="roundTrip"]')];
+  const roundTripError = form.querySelector('[data-roundtrip-error]');
+  const waitField = form.querySelector('[data-wait-field]');
+  const waitInput = form.querySelector('#trip-wait');
+  const returnChoice = form.querySelector('[data-return-choice]');
+  const returnOther = form.querySelector('#trip-return-other');
+  const returnField = form.querySelector('[data-return-field]');
+  const returnInput = form.querySelector('#trip-return');
+  const result = tripDialog.querySelector('[data-trip-result]');
+  const resultTitle = tripDialog.querySelector('[data-trip-result-title]');
+  const messagePreview = tripDialog.querySelector('[data-trip-message]');
+  const summary = tripDialog.querySelector('[data-trip-summary]');
+  const copyStatus = tripDialog.querySelector('[data-copy-status]');
+  const copyButton = tripDialog.querySelector('[data-trip-copy]');
+  const whatsappLink = tripDialog.querySelector('[data-trip-whatsapp]');
+  const fuelResult = tripDialog.querySelector('[data-fuel-result]');
+  const routeMap = tripDialog.querySelector('[data-route-map]');
+  const routeMapLink = routeMap.querySelector('[data-route-map-link]');
+  const routeMapNote = routeMap.querySelector('[data-route-map-note]');
+  const humanStatus = form.querySelector('[data-human-status]');
+  const turnstileContainer = form.querySelector('[data-turnstile-widget]');
+  const turnstileSiteKey = document.body.dataset.turnstileSiteKey;
+  const backendApiUrl = document.body.dataset.backendApiUrl;
+  const enableMap = document.body.dataset.enableMap === 'true';
+  const enableMessage = document.body.dataset.enableMessage === 'true';
+  messagePreview.hidden = !enableMessage;
+  let turnstileWidgetId;
+  let publicSession = null;
+  let humanVerifiedUntil = 0;
+  const whatsappNumber = document.body.dataset.whatsappNumber;
+  const includedWaitMinutes = 60;
+  const dateFormatter = new Intl.DateTimeFormat('es-UY', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+  const departurePicker = flatpickr(departure, {
+    locale: flatpickr.l10ns.es,
+    dateFormat: 'd/m/Y H:i',
+    enableTime: true,
+    time_24hr: true,
+    disableMobile: true,
+    static: true,
+    closeOnSelect: false,
+    monthSelectorType: 'static',
+    minuteIncrement: 30,
+    minDate: nextHalfHour(),
+    onOpen: (_selectedDates, _dateString, instance) => instance.set('minDate', nextHalfHour()),
+    onChange: (selectedDates) => {
+      if (selectedDates.length) showInputError(departure, false);
+    },
+  });
+  let opener = null;
+  let dialogMotion = null;
+  let dialogClosing = false;
+  const moneyFormatter = new Intl.NumberFormat('es-UY', { maximumFractionDigits: 0 });
+  let estimateController = null;
+  let lastQuoteSubmission = null;
+  let activeLoader = null;
+  const cancelPlaceSearches = [];
+  function needsHumanCheck() {
+    return !publicSession || Date.now() >= humanVerifiedUntil;
+  }
+
+  function requireHumanCheck(message = 'Verificando tu navegador…') {
+    publicSession = null;
+    humanVerifiedUntil = 0;
+    humanStatus.hidden = false;
+    humanStatus.textContent = message;
+    if (turnstileWidgetId !== undefined) window.turnstile.reset(turnstileWidgetId);
+  }
+
+  function renderHumanCheck() {
+    if (!turnstileSiteKey || !backendApiUrl || turnstileSiteKey.startsWith('__') || backendApiUrl.startsWith('__')) {
+      humanStatus.hidden = false;
+      humanStatus.textContent = 'La verificación no está configurada. Podés consultar por WhatsApp.';
+      return;
+    }
+    if (!window.turnstile || turnstileWidgetId !== undefined) return;
+    turnstileWidgetId = window.turnstile.render(turnstileContainer, {
+      sitekey: turnstileSiteKey,
+      action: 'quote',
+      callback: async (token) => {
+        try {
+          const response = await fetch(`${backendApiUrl}/public/verify-human`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ token }),
+          });
+          const body = await response.json();
+          if (!response.ok) throw new Error(body.error);
+          publicSession = body.session;
+          humanVerifiedUntil = Date.now() + body.expiresIn * 1000;
+          humanStatus.hidden = true;
+          const pendingInput = [...form.querySelectorAll('[data-place-input]')]
+            .find((input) => input.value.trim().length >= 4 && !input.dataset.placeId);
+          pendingInput?.dispatchEvent(new Event('input'));
+        } catch (error) {
+          requireHumanCheck(error.message || 'No se pudo verificar. Intentá de nuevo.');
+        }
+      },
+      'expired-callback': () => { if (needsHumanCheck()) requireHumanCheck(); },
+      'error-callback': () => requireHumanCheck('No se pudo verificar. Podés consultar por WhatsApp.'),
+    });
+  }
+  if (turnstileSiteKey && !turnstileSiteKey.startsWith('__')) {
+    const script = document.createElement('script');
+    script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+    script.async = true;
+    script.addEventListener('load', () => { if (tripDialog.open) renderHumanCheck(); });
+    script.addEventListener('error', () => requireHumanCheck('No se pudo verificar. Podés consultar por WhatsApp.'));
+    document.head.append(script);
+  }
+
+  form.querySelectorAll('[data-place-input]').forEach((input) => {
+    const suggestions = input.nextElementSibling;
+    let timer;
+    let controller;
+    let activeQuery;
+    let sequence = 0;
+    const cancelSearch = () => {
+      clearTimeout(timer);
+      controller?.abort();
+      controller = null;
+      sequence += 1;
+      suggestions.hidden = true;
+      suggestions.replaceChildren();
+    };
+    cancelPlaceSearches.push(cancelSearch);
+    const search = async (query, current) => {
+      const requestController = new AbortController();
+      controller = requestController;
+      activeQuery = query;
+      try {
+        const response = await fetch(`${backendApiUrl}/public/places?q=${encodeURIComponent(query)}`, { signal: requestController.signal, headers: { 'X-Public-Session': publicSession } });
+        if (current !== sequence) return;
+        if (response.status === 403 || response.status === 429) {
+          const problem = await response.json();
+          if (current !== sequence) return;
+          if (response.status === 403) requireHumanCheck(problem.error);
+          else {
+            humanStatus.hidden = false;
+            humanStatus.textContent = `${problem.error} Intentá más tarde.`;
+          }
+          return;
+        }
+        if (!response.ok) return;
+        const { suggestions: matches } = await response.json();
+        if (current !== sequence || !matches.length) return;
+        for (const match of matches) {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.textContent = match.label;
+          button.addEventListener('click', () => {
+            cancelSearch();
+            input.value = match.label;
+            input.dataset.placeId = match.id;
+            showInputError(input, false);
+            input.focus();
+          });
+          suggestions.append(button);
+        }
+        const attribution = document.createElement('img');
+        attribution.src = 'https://maps.gstatic.com/mapfiles/api-3/images/powered-by-google-on-white3.png';
+        attribution.alt = 'Con tecnología de Google';
+        attribution.className = 'trip-google-attribution';
+        suggestions.append(attribution);
+        suggestions.hidden = false;
+      } catch { /* La consulta manual sigue disponible. */ } finally {
+        if (controller === requestController) {
+          controller = null;
+          activeQuery = null;
+        }
+      }
+    };
+    const queueSearch = (immediate = false) => {
+      if (immediate && controller && activeQuery === input.value.trim()) return;
+      cancelSearch();
+      const query = input.value.trim();
+      if (query.length < 4) return;
+      if (needsHumanCheck()) {
+        requireHumanCheck('Esperá a que termine la verificación automática.');
+        return;
+      }
+      const current = sequence;
+      if (immediate) void search(query, current);
+      else timer = setTimeout(() => { void search(query, current); }, 350);
+    };
+    input.addEventListener('input', () => {
+      delete input.dataset.placeId;
+      queueSearch();
+    });
+    input.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' || event.isComposing) return;
+      event.preventDefault();
+      const firstSuggestion = suggestions.hidden ? null : suggestions.querySelector('button');
+      if (firstSuggestion) firstSuggestion.click();
+      else if (!input.dataset.placeId) queueSearch(true);
+    });
+  });
+
+  function stopEstimate() {
+    estimateController?.abort();
+    estimateController = null;
+    activeLoader?.disconnect();
+    activeLoader = null;
+  }
+
+  function setQuoteActionsPending(pending, blocked = false) {
+    copyButton.hidden = pending || blocked || !enableMessage;
+    whatsappLink.hidden = pending || blocked;
+  }
+
+  function setResultHeading(showingResult) {
+    dialogTitle.textContent = showingResult ? 'Tu cotización' : 'Contanos el viaje';
+    dialogIntro.hidden = showingResult;
+  }
+
+  function showLoader() {
+    const loader = document.createElement('div');
+    loader.className = 'trip-loader';
+    loader.innerHTML = `
+      <div class="trip-loader-heading">
+        <strong>Estamos trazando tu recorrido</strong>
+        <span>PetWay en camino</span>
+      </div>
+      <div class="trip-loader-scene" aria-hidden="true">
+        <span class="trip-loader-sun"></span>
+        <span class="trip-loader-pin trip-loader-pin-start"></span>
+        <span class="trip-loader-pin trip-loader-pin-end"></span>
+        <span class="trip-loader-road"><span class="trip-loader-trail" data-loader-trail></span></span>
+        <span class="trip-loader-vehicle" data-loader-vehicle>
+          <img class="trip-loader-dog" src="assets/perro-sonriente-recorte.png" alt="">
+          <img class="trip-loader-truck" src="assets/camioneta-base.png" alt="">
+        </span>
+      </div>
+      <p class="trip-loader-message" data-loader-message>Iniciando el cálculo…</p>
+    `;
+    fuelResult.replaceChildren(loader);
+    const scene = loader.querySelector('.trip-loader-scene');
+    const vehicle = loader.querySelector('[data-loader-vehicle]');
+    const trail = loader.querySelector('[data-loader-trail]');
+    const message = loader.querySelector('[data-loader-message]');
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    let reportedPercent = 0;
+    let visiblePercent = 0;
+    let finishing = false;
+    const startedAt = performance.now();
+    let lastFrameTime = startedAt;
+    let frameId = null;
+    let finishResolve = null;
+    let finishSignal = null;
+    const positionVehicle = () => {
+      const travel = Math.max(0, scene.clientWidth - vehicle.offsetWidth - 32);
+      vehicle.style.transform = `translateX(${travel * visiblePercent / 100}px)`;
+      trail.style.transform = `scaleX(${visiblePercent / 100})`;
+    };
+    const completeFinish = () => {
+      if (!finishResolve) return;
+      finishSignal?.removeEventListener('abort', completeFinish);
+      const resolve = finishResolve;
+      finishResolve = null;
+      finishSignal = null;
+      resolve();
+    };
+    const animate = (time) => {
+      const elapsed = time - startedAt;
+      // Avanza mientras la solicitud está en curso, incluso entre eventos del servidor.
+      const automaticPercent = 95 * (1 - Math.exp(-elapsed / 12000));
+      const targetPercent = finishing ? 100 : Math.max(reportedPercent, automaticPercent);
+      // Limitar cada cuadro evita saltos tras volver a una pestaña en segundo plano.
+      const frameDuration = Math.min(32, Math.max(0, time - lastFrameTime));
+      visiblePercent = Math.min(targetPercent, visiblePercent + frameDuration / (reducedMotion ? 40 : 20));
+      lastFrameTime = time;
+      positionVehicle();
+      if (finishing && elapsed >= 2000 && visiblePercent >= 100) {
+        frameId = null;
+        completeFinish();
+        return;
+      }
+      frameId = requestAnimationFrame(animate);
+    };
+    const resizeObserver = new ResizeObserver(positionVehicle);
+    resizeObserver.observe(scene);
+    positionVehicle();
+    frameId = requestAnimationFrame(animate);
+    return {
+      update(event) {
+        const percent = Number(event.percent) || 0;
+        reportedPercent = Math.max(reportedPercent, Math.min(95, percent));
+        message.textContent = percent < 25 ? 'Ubicando origen y destino…'
+          : percent < 75 ? 'Calculando el recorrido…' : 'Preparando tu cotización…';
+      },
+      finish(signal) {
+        if (signal.aborted) return Promise.resolve();
+        return new Promise((resolve) => {
+          finishResolve = resolve;
+          finishSignal = signal;
+          signal.addEventListener('abort', completeFinish, { once: true });
+          finishing = true;
+          message.textContent = 'Llegando al destino…';
+        });
+      },
+      disconnect() {
+        if (frameId !== null) cancelAnimationFrame(frameId);
+        resizeObserver.disconnect();
+        completeFinish();
+      },
+    };
+  }
+
+  function showFuel(data, travelDate) {
+    fuelResult.replaceChildren();
+    const quote = document.createElement('div');
+    quote.className = 'trip-quote';
+    const price = document.createElement('section');
+    price.className = 'trip-quote-price';
+    const priceTitle = document.createElement('h4');
+    const basePrice = data.sale?.priceUYU;
+    const followerPrice = data.followerPriceUYU;
+    priceTitle.textContent = data.sale ? 'Precio estimado del viaje' : 'Precio del viaje';
+    price.append(priceTitle);
+    if (Number.isFinite(basePrice)) {
+      const regularOption = document.createElement('div');
+      regularOption.className = 'trip-quote-option';
+      const regularLabel = document.createElement('span');
+      regularLabel.textContent = 'Precio regular';
+      const regularValue = document.createElement('strong');
+      regularValue.textContent = `$${moneyFormatter.format(basePrice)} UYU`;
+      regularOption.append(regularLabel, regularValue);
+      const followerOption = document.createElement('div');
+      followerOption.className = 'trip-quote-option trip-quote-option-follower';
+      const followerLabel = document.createElement('span');
+      followerLabel.textContent = 'Si seguís a @petway.uy · 10% menos';
+      const followerValue = document.createElement('strong');
+      followerValue.textContent = `$${moneyFormatter.format(followerPrice)} UYU`;
+      followerOption.append(followerLabel, followerValue);
+      price.append(regularOption, followerOption);
+    } else {
+      const priceValue = document.createElement('strong');
+      priceValue.textContent = 'A confirmar';
+      const discountNote = document.createElement('span');
+      discountNote.className = 'trip-quote-discount';
+      discountNote.textContent = 'Si seguís a @petway.uy, tenés 10% de descuento sobre el precio que confirmemos.';
+      price.append(priceValue, discountNote);
+    }
+    quote.append(price);
+
+    const route = document.createElement('section');
+    route.className = 'trip-quote-route';
+    const routeTitle = document.createElement('h4');
+    routeTitle.textContent = 'Tu trayecto';
+    route.append(routeTitle);
+    if (!enableMessage) {
+      const travelDateLine = document.createElement('small');
+      travelDateLine.className = 'trip-quote-departure';
+      travelDateLine.textContent = `Salida: ${formatDate(travelDate)} a las ${flatpickr.formatDate(travelDate, 'H:i')}`;
+      route.append(travelDateLine);
+    }
+    const stops = document.createElement('ol');
+    stops.className = 'trip-quote-stops';
+    const customerStops = [origin.value.trim(), destination.value.trim()];
+    if (data.roundTrip) customerStops.push(returnOther.checked ? returnInput.value.trim() : origin.value.trim());
+    for (const [index, address] of customerStops.entries()) {
+      const stop = document.createElement('li');
+      const label = document.createElement('span');
+      label.textContent = index === 0 ? 'Origen' : index === 1 ? 'Destino' : 'Final de la vuelta';
+      const place = document.createElement('strong');
+      place.textContent = address;
+      stop.append(label, place);
+      stops.append(stop);
+    }
+    route.append(stops);
+    quote.append(route);
+
+    const includes = document.createElement('section');
+    includes.className = 'trip-quote-includes';
+    const includesTitle = document.createElement('h4');
+    includesTitle.textContent = 'Este viaje incluye';
+    const includedList = document.createElement('ul');
+    const items = [data.roundTrip ? 'Ida y vuelta' : 'Traslado de ida', 'Hasta 2 perros y 2 gatos'];
+    const extraWaitMinutes = Math.max(0, data.wait.requestedMinutes - includedWaitMinutes);
+    if (data.roundTrip) items.push(`60 minutos de espera${extraWaitMinutes ? ` y ${extraWaitMinutes} minutos adicionales` : ''}`);
+    for (const item of items) {
+      const line = document.createElement('li');
+      line.textContent = item;
+      includedList.append(line);
+    }
+    includes.append(includesTitle, includedList);
+    quote.append(includes);
+    fuelResult.append(quote);
+    showRouteMap(data);
+  }
+
+  function showRouteMap(data) {
+    if (!enableMap || !data.mapUrl) return;
+    routeMapLink.href = data.mapUrl;
+    routeMapNote.textContent = data.roundTrip
+      ? 'Google Maps abre el recorrido de ida y vuelta en otra pestaña.'
+      : 'Google Maps abre el recorrido entre las direcciones indicadas en otra pestaña.';
+    routeMap.hidden = false;
+  }
+
+  function formatDate(date) {
+    const text = dateFormatter.format(date);
+    return text[0].toUpperCase() + text.slice(1);
+  }
+
+  function nextHalfHour() {
+    const date = new Date();
+    date.setSeconds(0, 0);
+    date.setMinutes(date.getMinutes() + (30 - date.getMinutes() % 30) % 30);
+    if (date.getTime() < Date.now()) date.setMinutes(date.getMinutes() + 30);
+    return date;
+  }
+
+  function showInputError(input, invalid) {
+    const message = form.querySelector(`#${input.id}-error`);
+    message.hidden = !invalid;
+    if (invalid) input.setAttribute('aria-invalid', 'true');
+    else input.removeAttribute('aria-invalid');
+  }
+
+  function resetForm() {
+    stopEstimate();
+    cancelPlaceSearches.forEach((cancel) => cancel());
+    form.reset();
+    departurePicker.clear();
+    departurePicker.set('minDate', nextHalfHour());
+    departurePicker.close();
+    roundTripError.hidden = true;
+    roundTripChoices.forEach((choice) => choice.removeAttribute('aria-invalid'));
+    [origin, destination, departure, waitInput, returnInput].forEach((input) => showInputError(input, false));
+    form.querySelectorAll('[data-place-input]').forEach((input) => {
+      delete input.dataset.placeId;
+      input.nextElementSibling.hidden = true;
+      input.nextElementSibling.replaceChildren();
+    });
+    waitField.hidden = true;
+    waitInput.required = false;
+    returnChoice.hidden = true;
+    returnField.hidden = true;
+    returnOther.checked = false;
+    returnInput.required = false;
+    form.hidden = false;
+    result.hidden = true;
+    setResultHeading(false);
+    copyStatus.textContent = '';
+    fuelResult.replaceChildren();
+    setQuoteActionsPending(false);
+    routeMap.hidden = true;
+    routeMapLink.removeAttribute('href');
+    if (needsHumanCheck()) requireHumanCheck();
+  }
+
+  function buttonToDialogTransform() {
+    const buttonRect = opener?.getBoundingClientRect();
+    const dialogRect = tripDialog.getBoundingClientRect();
+    if (!buttonRect?.width || !dialogRect.width) return 'scale(.9)';
+    const x = buttonRect.left + buttonRect.width / 2 - dialogRect.left - dialogRect.width / 2;
+    const y = buttonRect.top + buttonRect.height / 2 - dialogRect.top - dialogRect.height / 2;
+    const scale = Math.max(.24, Math.min(.55, buttonRect.width / dialogRect.width));
+    return `translate3d(${x}px, ${y}px, 0) scale(${scale})`;
+  }
+
+  function prefersReducedDialogMotion() {
+    return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  }
+
+  function animateDialog(keyframes, duration, easing) {
+    if (!tripDialog.animate) return Promise.resolve();
+    tripDialog.style.willChange = 'transform, opacity';
+    const motion = tripDialog.animate(keyframes, { duration, easing, fill: 'both' });
+    dialogMotion = motion;
+    return motion.finished.catch(() => {}).finally(() => {
+      if (dialogMotion === motion) {
+        motion.cancel();
+        dialogMotion = null;
+        tripDialog.style.willChange = '';
+      }
+    });
+  }
+
+  function closeTripDialog() {
+    if (!tripDialog.open || dialogClosing) return;
+    dialogClosing = true;
+    const reducedMotion = prefersReducedDialogMotion();
+    const currentTransform = getComputedStyle(tripDialog).transform;
+    const currentOpacity = getComputedStyle(tripDialog).opacity;
+    dialogMotion?.cancel();
+    tripDialog.classList.add('is-closing');
+    const keyframes = reducedMotion
+      ? [{ opacity: currentOpacity }, { opacity: 0 }]
+      : [
+        { transform: currentTransform, opacity: currentOpacity },
+        { transform: buttonToDialogTransform(), opacity: 0 },
+      ];
+    animateDialog(keyframes, reducedMotion ? 130 : 230, 'cubic-bezier(.4, 0, 1, 1)')
+      .then(() => { if (tripDialog.open) tripDialog.close(); });
+  }
+
+  document.querySelectorAll('[data-trip-open]').forEach((button) => {
+    button.addEventListener('click', () => {
+      opener = button;
+      resetForm();
+      tripDialog.showModal();
+      renderHumanCheck();
+      const reducedMotion = prefersReducedDialogMotion();
+      const keyframes = reducedMotion
+        ? [{ opacity: 0 }, { opacity: 1 }]
+        : [
+          { transform: buttonToDialogTransform(), opacity: 0 },
+          { transform: 'translate3d(0, 0, 0) scale(1)', opacity: 1 },
+        ];
+      animateDialog(keyframes, reducedMotion ? 170 : 480, 'cubic-bezier(.16, 1, .3, 1)');
+      origin.focus({ preventScroll: true });
+    });
+  });
+
+  tripDialog.querySelector('[data-trip-close]').addEventListener('click', closeTripDialog);
+  tripDialog.addEventListener('click', (event) => {
+    if (event.target === tripDialog) closeTripDialog();
+  });
+  tripDialog.addEventListener('cancel', (event) => {
+    event.preventDefault();
+    closeTripDialog();
+  });
+  tripDialog.addEventListener('close', () => {
+    dialogMotion?.cancel();
+    dialogMotion = null;
+    dialogClosing = false;
+    tripDialog.classList.remove('is-closing');
+    tripDialog.style.willChange = '';
+    stopEstimate();
+    cancelPlaceSearches.forEach((cancel) => cancel());
+    opener?.focus();
+  });
+
+  roundTripChoices.forEach((choice) => {
+    choice.addEventListener('change', () => {
+      const needsWait = choice.value === 'yes' && choice.checked;
+      waitField.hidden = !needsWait;
+      returnChoice.hidden = !needsWait;
+      returnField.hidden = !needsWait || !returnOther.checked;
+      waitInput.required = needsWait;
+      if (!needsWait) waitInput.value = '0';
+      showInputError(waitInput, false);
+      roundTripError.hidden = true;
+      roundTripChoices.forEach((radio) => radio.removeAttribute('aria-invalid'));
+    });
+  });
+
+  returnOther.addEventListener('change', () => {
+    returnField.hidden = !returnOther.checked;
+    returnInput.required = returnOther.checked;
+    if (!returnOther.checked) {
+      returnInput.value = '';
+      returnInput.dispatchEvent(new Event('input'));
+    }
+    showInputError(returnInput, false);
+  });
+
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const roundTrip = roundTripChoices.find((choice) => choice.checked);
+    let firstInvalid = null;
+    for (const input of [origin, destination]) {
+      const invalid = !input.value.trim();
+      showInputError(input, invalid);
+      if (invalid && !firstInvalid) firstInvalid = input;
+    }
+    const selectedDeparture = departurePicker.selectedDates[0];
+    const invalidDeparture = !selectedDeparture || selectedDeparture < nextHalfHour() || selectedDeparture.getMinutes() % 30 !== 0;
+    showInputError(departure, invalidDeparture);
+    if (invalidDeparture && !firstInvalid) firstInvalid = departure;
+    roundTripError.hidden = Boolean(roundTrip);
+    if (!roundTrip) {
+      roundTripChoices.forEach((radio) => radio.setAttribute('aria-invalid', 'true'));
+      if (!firstInvalid) firstInvalid = roundTripChoices[0];
+    }
+    const extraWaitMinutes = Number(waitInput.value);
+    const waitMinutes = includedWaitMinutes + extraWaitMinutes;
+    const invalidWait = roundTrip?.value === 'yes' && (waitInput.value.trim() === '' || !Number.isSafeInteger(extraWaitMinutes) || extraWaitMinutes < 0 || extraWaitMinutes % 30 !== 0 || waitMinutes > Number.MAX_SAFE_INTEGER / 60);
+    const obviousNextDay = roundTrip?.value === 'yes' && selectedDeparture && !invalidWait
+      && selectedDeparture.getHours() * 60 + selectedDeparture.getMinutes() + waitMinutes >= 24 * 60;
+    form.querySelector('#trip-wait-error').textContent = obviousNextDay
+      ? 'La ida y la vuelta deben terminar el mismo día. Elegí una salida más temprana o reducí la espera.'
+      : 'Indicá los minutos extra de a 30, desde 0.';
+    showInputError(waitInput, invalidWait || obviousNextDay);
+    if ((invalidWait || obviousNextDay) && !firstInvalid) firstInvalid = waitInput;
+    const invalidReturn = roundTrip?.value === 'yes' && returnOther.checked && !returnInput.value.trim();
+    showInputError(returnInput, invalidReturn);
+    if (invalidReturn && !firstInvalid) firstInvalid = returnInput;
+    if (firstInvalid) {
+      firstInvalid.focus();
+      return;
+    }
+    if (needsHumanCheck()) {
+      requireHumanCheck('Esperá a que termine la verificación automática. Si falla, podés consultar por WhatsApp.');
+      return;
+    }
+
+    const messageLines = [
+      'Hola, hice esta cotización en la web. Quisiera coordinar el traslado.',
+      `Origen: ${origin.value.trim()}`,
+      `Destino: ${destination.value.trim()}`,
+      `Salida: ${formatDate(selectedDeparture)} a las ${flatpickr.formatDate(selectedDeparture, 'H:i')}`,
+      `Ida y vuelta: ${roundTrip.value === 'yes' ? 'Sí' : 'No'}`,
+      ...(roundTrip.value === 'yes' ? [`Espera: 60 minutos incluidos${extraWaitMinutes ? ` + ${extraWaitMinutes} minutos extra` : ''}`] : []),
+      ...(roundTrip.value === 'yes' && returnOther.checked ? [`Destino final de la vuelta: ${returnInput.value.trim()}`] : []),
+    ];
+    const updateSummary = (priceUYU, followerPrice) => {
+      summary.value = [
+        ...messageLines,
+        ...(Number.isFinite(priceUYU) ? [
+          `Precio regular aproximado: $${moneyFormatter.format(priceUYU)} UYU.`,
+          `Precio aproximado para seguidores de @petway.uy (10% menos): $${moneyFormatter.format(followerPrice)} UYU.`,
+        ] : ['Vi que ofrecen 10% de descuento para seguidores de @petway.uy.']),
+        Number.isFinite(priceUYU)
+          ? '¿Tienen disponibilidad y me confirman el precio?'
+          : '¿Tienen disponibilidad y cuánto cuesta este viaje?',
+      ].join('\n');
+      whatsappLink.href = `https://wa.me/${whatsappNumber}?text=${encodeURIComponent(summary.value)}`;
+    };
+    fuelResult.replaceChildren();
+    routeMap.hidden = true;
+    routeMapLink.removeAttribute('href');
+    updateSummary();
+    setQuoteActionsPending(false);
+    copyStatus.textContent = '';
+    form.hidden = true;
+    result.hidden = false;
+    setResultHeading(true);
+    resultTitle.textContent = 'Calculando tu viaje';
+    resultTitle.focus();
+    stopEstimate();
+    setQuoteActionsPending(true);
+    const controller = new AbortController();
+    estimateController = controller;
+    activeLoader = showLoader();
+    const loader = activeLoader;
+    try {
+      const quoteBody = {
+        originAddress: origin.value.trim(), destinationAddress: destination.value.trim(),
+        returnAddress: roundTrip.value === 'yes' && returnOther.checked ? returnInput.value.trim() : undefined,
+        originId: origin.dataset.placeId || undefined,
+        destinationId: destination.dataset.placeId || undefined,
+        departureDate: flatpickr.formatDate(selectedDeparture, 'Y-m-d'),
+        departureTime: flatpickr.formatDate(selectedDeparture, 'H:i'),
+        roundTrip: roundTrip.value === 'yes',
+        waitMinutes: roundTrip.value === 'yes' ? waitMinutes : 0,
+        returnId: roundTrip.value === 'yes' && returnOther.checked ? returnInput.dataset.placeId : undefined,
+      };
+      const fingerprint = JSON.stringify(quoteBody);
+      if (lastQuoteSubmission?.fingerprint !== fingerprint) {
+        lastQuoteSubmission = { fingerprint, key: crypto.randomUUID() };
+      }
+      const response = await fetch(`${backendApiUrl}/public/quotes`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Public-Session': publicSession },
+        signal: controller.signal,
+        body: JSON.stringify({ ...quoteBody, idempotencyKey: lastQuoteSubmission.key }),
+      });
+      const quote = await response.json();
+      if (!response.ok) throw Object.assign(new Error(quote.error || 'No se pudo guardar la cotización.'), {
+        status: response.status,
+        retryAfter: response.headers.get('Retry-After'),
+      });
+      await loader.finish(controller.signal);
+      if (!controller.signal.aborted) {
+        const estimate = quote.estimate || { roundTrip: roundTrip.value === 'yes', wait: { requestedMinutes: roundTrip.value === 'yes' ? waitMinutes : 0 }, sale: null };
+        estimate.followerPriceUYU = Number(quote.follower_price_uyu);
+        showFuel(estimate, selectedDeparture);
+        updateSummary(estimate.sale?.priceUYU, estimate.followerPriceUYU);
+        resultTitle.textContent = estimate.sale ? 'Precio y recorrido' : 'Consulta registrada';
+      }
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        if (error.status === 403) {
+          requireHumanCheck(error.message);
+          result.hidden = true;
+          form.hidden = false;
+          setResultHeading(false);
+          origin.focus();
+          return;
+        }
+        resultTitle.textContent = 'No pudimos confirmar la cotización';
+        const retry = error.status === 429 && error.retryAfter ? ` Esperá ${error.retryAfter} segundos.` : '';
+        fuelResult.textContent = `${error.message}${retry} Si querés, volvé a intentar o consultanos por WhatsApp.`;
+      }
+    } finally {
+      if (estimateController === controller) {
+        setQuoteActionsPending(false);
+        stopEstimate();
+      }
+    }
+  });
+
+  form.querySelectorAll('input[type="text"]:not(#trip-departure), #trip-wait').forEach((input) => {
+    input.addEventListener('input', () => {
+      if (input.value.trim()) showInputError(input, false);
+    });
+  });
+  tripDialog.querySelector('[data-trip-edit]').addEventListener('click', () => {
+    stopEstimate();
+    result.hidden = true;
+    form.hidden = false;
+    setResultHeading(false);
+    origin.focus();
+  });
+  copyButton.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(summary.value);
+      copyStatus.textContent = 'Consulta copiada.';
+    } catch {
+      summary.focus();
+      summary.select();
+      copyStatus.textContent = 'Seleccionamos el texto para que puedas copiarlo.';
+    }
+  });
+}

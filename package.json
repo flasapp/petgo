@@ -1,0 +1,16 @@
+{
+  "name": "petway-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node scripts/dev-server.mjs",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "dotenv": "^18.0.10",
+    "flatpickr": "^4.6.13"
+  }
+}

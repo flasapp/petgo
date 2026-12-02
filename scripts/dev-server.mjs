@@ -1,0 +1,61 @@
+import 'dotenv/config';
+import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { extname, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { readConfig } from './config.mjs';
+
+const root = resolve(fileURLToPath(new URL('../public/', import.meta.url)));
+const config = readConfig(process.env);
+const host = process.env.HOST || '127.0.0.1';
+const mimeTypes = {
+  '.css': 'text/css; charset=utf-8', '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8', '.jpg': 'image/jpeg', '.png': 'image/png',
+  '.svg': 'image/svg+xml', '.txt': 'text/plain; charset=utf-8', '.webp': 'image/webp',
+  '.xml': 'application/xml; charset=utf-8',
+};
+
+createServer(async (request, response) => {
+  let pathname;
+  try { pathname = decodeURIComponent(new URL(request.url, 'http://localhost').pathname); }
+  catch { response.writeHead(400).end(); return; }
+
+  if (request.method !== 'GET' && request.method !== 'HEAD') {
+    response.writeHead(405, { Allow: 'GET, HEAD' }).end();
+    return;
+  }
+
+  if (pathname === '/index.html') {
+    const search = new URL(request.url, 'http://localhost').search;
+    response.writeHead(308, { Location: `/${search}`, 'Cache-Control': 'no-store' }).end();
+    return;
+  }
+
+  const file = resolve(root, `.${pathname === '/' ? '/index.html' : pathname}`);
+  if (file !== root && !file.startsWith(root + sep)) {
+    response.writeHead(403).end();
+    return;
+  }
+
+  try {
+    const content = file === resolve(root, 'index.html')
+      ? (await readFile(file, 'utf8'))
+        .replace('__WHATSAPP_NUMBER__', config.whatsappNumber)
+        .replace('__ENABLE_MAP__', String(config.enableMap))
+        .replace('__ENABLE_MESSAGE__', String(config.enableMessage))
+        .replace('__TURNSTILE_SITE_KEY__', config.turnstileSiteKey || '')
+        .replace('__BACKEND_API_URL__', config.backendApiUrl)
+      : await readFile(file);
+    response.writeHead(200, {
+      'Content-Type': mimeTypes[extname(file)] || 'application/octet-stream',
+      'Cache-Control': file === resolve(root, 'index.html') || file === resolve(root, 'styles.css') ? 'no-store'
+        : /-[a-f0-9]{8}\.webp$/.test(file) ? 'public, max-age=31536000, immutable'
+          : 'public, max-age=3600',
+    });
+    response.end(request.method === 'HEAD' ? undefined : content);
+  } catch (error) {
+    response.writeHead(error.code === 'ENOENT' || error.code === 'EISDIR' ? 404 : 500).end();
+  }
+}).listen(config.port, host, () => {
+  console.log(`PetWay disponible en http://${host}:${config.port}`);
+});

@@ -1,5 +1,8 @@
-.petway-local/
 node_modules/
 .env
 .env.*
 !.env.example
+.petgo-local/
+.petway-local/
+dist/
+.DS_Store
