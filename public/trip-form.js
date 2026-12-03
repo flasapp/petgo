@@ -27,6 +27,8 @@ if (tripDialog) {
   const routeMapLink = routeMap.querySelector('[data-route-map-link]');
   const routeMapNote = routeMap.querySelector('[data-route-map-note]');
   const humanStatus = form.querySelector('[data-human-status]');
+  const quoteButton = form.querySelector('button[type="submit"]');
+  const quoteButtonLabel = quoteButton.textContent;
   const turnstileContainer = form.querySelector('[data-turnstile-widget]');
   const turnstileSiteKey = document.body.dataset.turnstileSiteKey;
   const backendApiUrl = document.body.dataset.backendApiUrl;
@@ -36,6 +38,8 @@ if (tripDialog) {
   let turnstileWidgetId;
   let publicSession = null;
   let humanVerifiedUntil = 0;
+  let waitingToQuote = false;
+  let waitingToQuoteTimer;
   const whatsappNumber = document.body.dataset.whatsappNumber;
   const includedWaitMinutes = 60;
   const dateFormatter = new Intl.DateTimeFormat('es-UY', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
@@ -67,18 +71,30 @@ if (tripDialog) {
     return !publicSession || Date.now() >= humanVerifiedUntil;
   }
 
-  function requireHumanCheck(message = 'Verificando tu navegador…', reset = true) {
+  function setWaitingToQuote(waiting) {
+    clearTimeout(waitingToQuoteTimer);
+    waitingToQuote = waiting;
+    quoteButton.disabled = waiting;
+    quoteButton.textContent = waiting ? 'Cotizando viaje…' : quoteButtonLabel;
+    if (waiting) {
+      waitingToQuoteTimer = setTimeout(() => {
+        requireHumanCheck('No pudimos preparar la cotización. Cerrá y volvé a abrir para reintentar.', false);
+      }, 15000);
+    }
+  }
+
+  function requireHumanCheck(message = '', reset = true) {
     publicSession = null;
     humanVerifiedUntil = 0;
-    humanStatus.hidden = false;
+    humanStatus.hidden = !message;
     humanStatus.textContent = message;
+    if (message) setWaitingToQuote(false);
     if (reset && turnstileWidgetId !== undefined) window.turnstile.reset(turnstileWidgetId);
   }
 
   function renderHumanCheck() {
     if (!turnstileSiteKey || !backendApiUrl || turnstileSiteKey.startsWith('__') || backendApiUrl.startsWith('__')) {
-      humanStatus.hidden = false;
-      humanStatus.textContent = 'La verificación no está configurada. Podés consultar por WhatsApp.';
+      requireHumanCheck('No pudimos preparar la cotización. Podés consultar por WhatsApp.', false);
       return;
     }
     if (!window.turnstile || turnstileWidgetId !== undefined) return;
@@ -97,18 +113,23 @@ if (tripDialog) {
           publicSession = body.session;
           humanVerifiedUntil = Date.now() + body.expiresIn * 1000;
           humanStatus.hidden = true;
+          humanStatus.textContent = '';
           const pendingInput = [...form.querySelectorAll('[data-place-input]')]
             .find((input) => input.value.trim().length >= 4 && !input.dataset.placeId);
           pendingInput?.dispatchEvent(new Event('input'));
+          if (waitingToQuote && tripDialog.open) {
+            setWaitingToQuote(false);
+            form.requestSubmit();
+          }
         } catch (error) {
           const message = error instanceof TypeError
             ? 'No se pudo conectar con el backend. Cerrá y volvé a abrir para reintentar.'
-            : error.message || 'No se pudo verificar. Intentá de nuevo.';
+            : 'No pudimos preparar la cotización. Cerrá y volvé a abrir para reintentar.';
           requireHumanCheck(message, false);
         }
       },
       'expired-callback': () => { if (needsHumanCheck()) requireHumanCheck(); },
-      'error-callback': () => requireHumanCheck('No se pudo verificar. Podés consultar por WhatsApp.', false),
+      'error-callback': () => requireHumanCheck('No pudimos preparar la cotización. Podés consultar por WhatsApp.', false),
     });
   }
   if (turnstileSiteKey && !turnstileSiteKey.startsWith('__')) {
@@ -116,7 +137,7 @@ if (tripDialog) {
     script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
     script.async = true;
     script.addEventListener('load', () => { if (tripDialog.open) renderHumanCheck(); });
-    script.addEventListener('error', () => requireHumanCheck('No se pudo verificar. Podés consultar por WhatsApp.', false));
+    script.addEventListener('error', () => requireHumanCheck('No pudimos preparar la cotización. Podés consultar por WhatsApp.', false));
     document.head.append(script);
   }
 
@@ -145,7 +166,7 @@ if (tripDialog) {
         if (response.status === 403 || response.status === 429) {
           const problem = await response.json();
           if (current !== sequence) return;
-          if (response.status === 403) requireHumanCheck(problem.error);
+          if (response.status === 403) requireHumanCheck('No pudimos buscar direcciones. Intentá de nuevo o consultanos por WhatsApp.');
           else {
             humanStatus.hidden = false;
             humanStatus.textContent = `${problem.error} Intentá más tarde.`;
@@ -187,7 +208,7 @@ if (tripDialog) {
       const query = input.value.trim();
       if (query.length < 4) return;
       if (needsHumanCheck()) {
-        if (humanStatus.hidden) requireHumanCheck();
+        if (publicSession) requireHumanCheck();
         return;
       }
       const current = sequence;
@@ -456,9 +477,14 @@ if (tripDialog) {
     copyStatus.textContent = '';
     fuelResult.replaceChildren();
     setQuoteActionsPending(false);
+    setWaitingToQuote(false);
     routeMap.hidden = true;
     routeMapLink.removeAttribute('href');
     if (needsHumanCheck()) requireHumanCheck();
+    else {
+      humanStatus.hidden = true;
+      humanStatus.textContent = '';
+    }
   }
 
   function buttonToDialogTransform() {
@@ -540,6 +566,7 @@ if (tripDialog) {
     tripDialog.classList.remove('is-closing');
     tripDialog.style.willChange = '';
     stopEstimate();
+    setWaitingToQuote(false);
     cancelPlaceSearches.forEach((cancel) => cancel());
     opener?.focus();
   });
@@ -604,7 +631,9 @@ if (tripDialog) {
       return;
     }
     if (needsHumanCheck()) {
-      if (humanStatus.hidden) requireHumanCheck();
+      if (publicSession || !humanStatus.hidden) requireHumanCheck();
+      setWaitingToQuote(true);
+      renderHumanCheck();
       return;
     }
 
@@ -685,7 +714,7 @@ if (tripDialog) {
     } catch (error) {
       if (!controller.signal.aborted) {
         if (error.status === 403) {
-          requireHumanCheck(error.message);
+          requireHumanCheck('No pudimos cotizar el viaje. Intentá de nuevo o consultanos por WhatsApp.');
           result.hidden = true;
           form.hidden = false;
           setResultHeading(false);
