@@ -67,12 +67,12 @@ if (tripDialog) {
     return !publicSession || Date.now() >= humanVerifiedUntil;
   }
 
-  function requireHumanCheck(message = 'Verificando tu navegador…') {
+  function requireHumanCheck(message = 'Verificando tu navegador…', reset = true) {
     publicSession = null;
     humanVerifiedUntil = 0;
     humanStatus.hidden = false;
     humanStatus.textContent = message;
-    if (turnstileWidgetId !== undefined) window.turnstile.reset(turnstileWidgetId);
+    if (reset && turnstileWidgetId !== undefined) window.turnstile.reset(turnstileWidgetId);
   }
 
   function renderHumanCheck() {
@@ -101,11 +101,14 @@ if (tripDialog) {
             .find((input) => input.value.trim().length >= 4 && !input.dataset.placeId);
           pendingInput?.dispatchEvent(new Event('input'));
         } catch (error) {
-          requireHumanCheck(error.message || 'No se pudo verificar. Intentá de nuevo.');
+          const message = error instanceof TypeError
+            ? 'No se pudo conectar con el backend. Cerrá y volvé a abrir para reintentar.'
+            : error.message || 'No se pudo verificar. Intentá de nuevo.';
+          requireHumanCheck(message, false);
         }
       },
       'expired-callback': () => { if (needsHumanCheck()) requireHumanCheck(); },
-      'error-callback': () => requireHumanCheck('No se pudo verificar. Podés consultar por WhatsApp.'),
+      'error-callback': () => requireHumanCheck('No se pudo verificar. Podés consultar por WhatsApp.', false),
     });
   }
   if (turnstileSiteKey && !turnstileSiteKey.startsWith('__')) {
@@ -113,7 +116,7 @@ if (tripDialog) {
     script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
     script.async = true;
     script.addEventListener('load', () => { if (tripDialog.open) renderHumanCheck(); });
-    script.addEventListener('error', () => requireHumanCheck('No se pudo verificar. Podés consultar por WhatsApp.'));
+    script.addEventListener('error', () => requireHumanCheck('No se pudo verificar. Podés consultar por WhatsApp.', false));
     document.head.append(script);
   }
 
@@ -184,7 +187,7 @@ if (tripDialog) {
       const query = input.value.trim();
       if (query.length < 4) return;
       if (needsHumanCheck()) {
-        requireHumanCheck('Esperá a que termine la verificación automática.');
+        if (humanStatus.hidden) requireHumanCheck();
         return;
       }
       const current = sequence;
@@ -601,7 +604,7 @@ if (tripDialog) {
       return;
     }
     if (needsHumanCheck()) {
-      requireHumanCheck('Esperá a que termine la verificación automática. Si falla, podés consultar por WhatsApp.');
+      if (humanStatus.hidden) requireHumanCheck();
       return;
     }
 
